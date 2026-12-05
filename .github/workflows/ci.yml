@@ -28,7 +28,9 @@ jobs:
         with:
           key: ${{ matrix.compiler }}-${{ matrix.generator }}
           pch: ${{ matrix.pch }}
-      - run: |
+      - env:
+          CCACHE_LOGFILE: ${{ runner.temp }}/ccache.log
+        run: |
           cmake -S example -B build -G "${{ matrix.generator }}" -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DUSE_PCH=${{ matrix.pch }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $buildArgs = @('--build', 'build', '--config', 'Debug', '--parallel')
@@ -44,4 +46,4 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $stats = ccache --print-stats --format=json | ConvertFrom-Json
           $expected = if ('${{ matrix.pch }}' -eq 'true') { 2 } else { 1 }
-          if (($stats.direct_cache_hit + $stats.preprocessed_cache_hit) -lt $expected -or $stats.cache_miss -gt 0) { throw 'Expected a cached rebuild' }
+          if (($stats.direct_cache_hit + $stats.preprocessed_cache_hit) -lt $expected -or $stats.cache_miss -gt 0) { Get-Content $env:CCACHE_LOGFILE; throw 'Expected a cached rebuild' }
