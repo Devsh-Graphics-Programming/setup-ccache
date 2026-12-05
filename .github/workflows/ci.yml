@@ -1,0 +1,47 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msvc-ninja, msvc-vs, gcc, clang]
+        pch: [false, true]
+        include:
+          - {toolchain: msvc-ninja, os: windows-latest, compiler: cl, generator: Ninja Multi-Config}
+          - {toolchain: msvc-vs, os: windows-latest, compiler: cl, generator: Visual Studio 18 2026}
+          - {toolchain: gcc, os: ubuntu-latest, compiler: g++, generator: Ninja Multi-Config}
+          - {toolchain: clang, os: ubuntu-latest, compiler: clang++, generator: Ninja Multi-Config}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - uses: ./
+        with:
+          key: ${{ matrix.compiler }}-${{ matrix.generator }}
+          pch: ${{ matrix.pch }}
+      - run: |
+          cmake -S example -B build -G "${{ matrix.generator }}" -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DUSE_PCH=${{ matrix.pch }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $buildArgs = @('--build', 'build', '--config', 'Debug', '--parallel')
+          if ('${{ matrix.generator }}' -like 'Visual Studio*') { $buildArgs += @('--', "/p:CLToolPath=$env:CCACHE_CL_TOOL_PATH") }
+          cmake @buildArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Debug --target clean
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ccache --zero-stats
+          cmake @buildArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./build/Debug/example
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $stats = ccache --print-stats --format=json | ConvertFrom-Json
+          $expected = if ('${{ matrix.pch }}' -eq 'true') { 2 } else { 1 }
+          if (($stats.direct_cache_hit + $stats.preprocessed_cache_hit) -lt $expected -or $stats.cache_miss -gt 0) { throw 'Expected a cached rebuild' }
