@@ -22,7 +22,7 @@ Cache ccache itself and compilation results on Windows and Linux x64. Works with
 Set up your compiler, then add:
 
 ```yaml
-- uses: Devsh-Graphics-Programming/setup-ccache@v1
+- uses: Devsh-Graphics-Programming/setup-ccache@v1.0.0
 ```
 
 Prefix compiler calls with `ccache`, or enable your build system's compiler launcher. For CMake with Ninja:

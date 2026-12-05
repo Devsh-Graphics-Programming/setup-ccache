@@ -32,7 +32,7 @@ runs:
         $archive = "ccache-$version-$platform"
         $toolsDir = "$env:RUNNER_TEMP/$archive"
         $toolsDir >> $env:GITHUB_PATH
-        "CCACHE_DIR=$([IO.Path]::GetFullPath("$env:GITHUB_WORKSPACE/../ccache"))" >> $env:GITHUB_ENV
+        "CCACHE_DIR=$([IO.Path]::GetTempPath())ccache" >> $env:GITHUB_ENV
         if ($IsWindows) { "CCACHE_CL_TOOL_PATH=$toolsDir/msvc/" >> $env:GITHUB_ENV }
         if ($env:CACHE_PCH -eq 'true') {
           $relaxed = 'time_macros,include_file_mtime,include_file_ctime'
