@@ -1,0 +1,81 @@
+name: Setup ccache
+description: Cache ccache itself and compilation results on Windows and Linux.
+branding:
+  icon: archive
+  color: green
+inputs:
+  key:
+    description: Optional cache group, such as build configuration
+    default: ''
+  pch:
+    description: Enable relaxed checks for precompiled headers
+    default: 'false'
+  max-size:
+    description: Maximum compilation cache size
+    default: 1G
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: pwsh
+      env:
+        CACHE_VARIANT: ${{ inputs.key }}
+        CACHE_PCH: ${{ inputs.pch }}
+      run: |
+        if ($env:RUNNER_ARCH -ne 'X64') { throw 'x64 is required' }
+        $platform, $ext, $sha = switch ($env:RUNNER_OS) {
+          'Windows' { 'windows-x86_64', 'zip', 'e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e' }
+          'Linux' { 'linux-x86_64-glibc', 'tar.gz', '239cfd2344a3de92629c7a517fea55f6d81f72bfcfae16075e6415628a57202a' }
+          default { throw 'Windows or Linux is required' }
+        }
+        $version = '4.14.4'
+        $archive = "ccache-$version-$platform"
+        $toolsDir = "$env:RUNNER_TEMP/$archive"
+        $toolsDir >> $env:GITHUB_PATH
+        "CCACHE_DIR=$([IO.Path]::GetTempPath())ccache" >> $env:GITHUB_ENV
+        if ($IsWindows) { "CCACHE_CL_TOOL_PATH=$toolsDir/msvc/" >> $env:GITHUB_ENV }
+        if ($env:CACHE_PCH -eq 'true') {
+          $relaxed = 'time_macros,include_file_mtime,include_file_ctime'
+          if ($IsLinux) { $relaxed += ',pch_defines' }
+          "CCACHE_SLOPPINESS=$env:CCACHE_SLOPPINESS,$relaxed" >> $env:GITHUB_ENV
+        }
+        @(
+          "archive=$archive", "asset=$archive.$ext", "tools=$toolsDir", "sha=$sha"
+          "url=https://github.com/ccache/ccache/releases/download/v$version/$archive.$ext"
+          "key=$archive-$env:CACHE_PCH-$env:CACHE_VARIANT"
+        ) >> $env:GITHUB_OUTPUT
+    - uses: actions/cache@v6.1.0
+      id: tools
+      with:
+        path: ${{ steps.setup.outputs.tools }}
+        key: ${{ steps.setup.outputs.archive }}-wrapper-v1
+    - if: steps.tools.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        DOWNLOAD_URL: ${{ steps.setup.outputs.url }}
+        ASSET: ${{ steps.setup.outputs.asset }}
+        ARCHIVE: ${{ steps.setup.outputs.archive }}
+        SHA256: ${{ steps.setup.outputs.sha }}
+      run: |
+        $download = "$env:RUNNER_TEMP/$env:ASSET"
+        Invoke-WebRequest $env:DOWNLOAD_URL -OutFile $download
+        if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $env:SHA256) { throw 'ccache checksum mismatch' }
+        if ($IsWindows) {
+          Expand-Archive $download -DestinationPath $env:RUNNER_TEMP -Force
+          New-Item -ItemType Directory -Force $env:CCACHE_CL_TOOL_PATH | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/$env:ARCHIVE/ccache.exe" "${env:CCACHE_CL_TOOL_PATH}cl.exe"
+        } else {
+          tar -xf $download -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+    - uses: actions/cache@v6.1.0
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ccache-${{ steps.setup.outputs.key }}-${{ github.sha }}
+        restore-keys: ccache-${{ steps.setup.outputs.key }}-
+    - uses: hendrikmuhs/ccache-action@v1.2.27
+      with:
+        install: 'no'
+        restore: false
+        save: false
+        max-size: ${{ inputs.max-size }}
